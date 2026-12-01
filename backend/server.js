@@ -1,18 +1,12 @@
 const express = require('express');
-const app = express();
+const { deployQueue } = require('./queue');
 
+const app = express();
 app.use(express.json());
 
 app.get('/health', (req, res) => {
     res.json({ status: 'ok' });
 });
-
-const { execFile } = require('child_process');
-const util = require('util');
-const path = require('path');
-const run = util.promisify(execFile);
-
-let nextPort = 5000;
 
 app.post('/deploy', async (req, res) => {
     const { repoUrl, dockerfileDir = '.' } = req.body;
@@ -22,18 +16,16 @@ app.post('/deploy', async (req, res) => {
         return res.status(400).json({ error: 'Invalid input' });
     }
 
-    const id = 'app' + Date.now();
-    const dir = path.join(__dirname, '..', 'workspace', id);
-    const port = nextPort++;
+    const job = await deployQueue.add('deploy', { repoUrl, dockerfileDir });
+    res.json({ jobId: job.id, status: 'queued' });
+});
 
-    try {
-        await run('git', ['clone', repoUrl, dir]);
-        await run('docker', ['build', '-t', id, path.join(dir, dockerfileDir)]);
-        await run('docker', ['run', '-d', '--rm', '-p', `${port}:3000`, '--name', id, id]);
-        res.json({ id, url: `http://localhost:${port}` });
-    } catch (err) {
-        res.status(500).json({ error: err.message });
-    }
+app.get('/status/:id', async (req, res) => {
+    const job = await deployQueue.getJob(req.params.id);
+    if (!job) return res.status(404).json({ error: 'Job not found' });
+
+    const state = await job.getState();
+    res.json({ jobId: job.id, state, result: job.returnvalue, error: job.failedReason });
 });
 
 app.listen(4000, () => console.log('Project Z API running on port 4000'));
