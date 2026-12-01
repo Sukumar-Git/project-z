@@ -1,8 +1,20 @@
 const express = require('express');
+const { execFile } = require('child_process');
+const util = require('util');
 const { deployQueue } = require('./queue');
 
+const run = util.promisify(execFile);
 const app = express();
 app.use(express.json());
+
+async function isRunning(name) {
+    try {
+        const { stdout } = await run('docker', ['inspect', '-f', '{{.State.Running}}', name]);
+        return stdout.trim() === 'true';
+    } catch (err) {
+        return false;
+    }
+}
 
 app.get('/health', (req, res) => {
     res.json({ status: 'ok' });
@@ -25,7 +37,17 @@ app.get('/status/:id', async (req, res) => {
     if (!job) return res.status(404).json({ error: 'Job not found' });
 
     const state = await job.getState();
-    res.json({ jobId: job.id, state, result: job.returnvalue, error: job.failedReason });
+    let appState = 'not deployed';
+    if (job.returnvalue) {
+        appState = (await isRunning(job.returnvalue.id)) ? 'running' : 'stopped';
+    }
+
+    res.json({ jobId: job.id, state, appState, result: job.returnvalue, error: job.failedReason });
+});
+
+app.get('/logs/:id', async (req, res) => {
+    const { logs } = await deployQueue.getJobLogs(req.params.id);
+    res.json(logs);
 });
 
 app.listen(4000, () => console.log('Project Z API running on port 4000'));

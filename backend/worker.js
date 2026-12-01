@@ -1,5 +1,5 @@
 const { Worker } = require('bullmq');
-const { execFile } = require('child_process');
+const { spawn, execFile } = require('child_process');
 const util = require('util');
 const path = require('path');
 const fs = require('fs');
@@ -8,6 +8,28 @@ const { connection } = require('./queue');
 const run = util.promisify(execFile);
 let nextPort = 5000;
 
+// Runs a command and saves every output line into the job's log
+function runLogged(job, cmd, args, timeoutMs) {
+    return new Promise((resolve, reject) => {
+        const p = spawn(cmd, args);
+        const timer = setTimeout(() => {
+            p.kill();
+            reject(new Error(`${cmd} timed out`));
+        }, timeoutMs);
+
+        const onData = (data) =>
+            data.toString().split('\n').filter(Boolean).forEach((line) => job.log(line));
+
+        p.stdout.on('data', onData);
+        p.stderr.on('data', onData);
+        p.on('error', (err) => { clearTimeout(timer); reject(err); });
+        p.on('close', (code) => {
+            clearTimeout(timer);
+            code === 0 ? resolve() : reject(new Error(`${cmd} exited with code ${code}`));
+        });
+    });
+}
+
 const worker = new Worker('deploys', async (job) => {
     const { repoUrl, dockerfileDir } = job.data;
     const id = `app${job.id}-${Date.now()}`;
@@ -15,16 +37,21 @@ const worker = new Worker('deploys', async (job) => {
     const port = nextPort++;
 
     try {
-        await run('git', ['clone', '--depth', '1', repoUrl, dir], { timeout: 60000 });
+        await job.log('Cloning repository...');
+        await runLogged(job, 'git', ['clone', '--depth', '1', repoUrl, dir], 60000);
 
-        await run('docker', ['build', '-t', id, path.join(dir, dockerfileDir)], { timeout: 180000 });
+        await job.log('Building image...');
+        await runLogged(job, 'docker',
+            ['build', '--progress=plain', '-t', id, path.join(dir, dockerfileDir)], 180000);
 
+        await job.log('Starting container...');
         await run('docker', [
             'run', '-d', '--rm',
             '--name', id,
             '-p', `${port}:3000`,
             '--user', '1000:1000',
             '--memory=256m',
+            '--memory-swap=256m',
             '--cpus=0.5',
             '--pids-limit=100',
             '--read-only',
@@ -34,6 +61,19 @@ const worker = new Worker('deploys', async (job) => {
             id,
         ]);
 
+        await job.log('Checking app health...');
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+
+        let alive = false;
+        try {
+            const { stdout } = await run('docker', ['inspect', '-f', '{{.State.Running}}', id]);
+            alive = stdout.trim() === 'true';
+        } catch (err) {
+            alive = false;
+        }
+        if (!alive) throw new Error('App crashed right after starting');
+
+        await job.log('App is running.');
         return { id, url: `http://localhost:${port}` };
     } finally {
         fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
