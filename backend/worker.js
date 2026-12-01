@@ -4,11 +4,11 @@ const util = require('util');
 const path = require('path');
 const fs = require('fs');
 const { connection } = require('./queue');
+const { pool } = require('./db');
 
 const run = util.promisify(execFile);
 let nextPort = 5000;
 
-// Runs a command and saves every output line into the job's log
 function runLogged(job, cmd, args, timeoutMs) {
     return new Promise((resolve, reject) => {
         const p = spawn(cmd, args);
@@ -31,12 +31,14 @@ function runLogged(job, cmd, args, timeoutMs) {
 }
 
 const worker = new Worker('deploys', async (job) => {
-    const { repoUrl, dockerfileDir } = job.data;
+    const { repoUrl, dockerfileDir, deploymentId } = job.data;
     const id = `app${job.id}-${Date.now()}`;
     const dir = path.join(__dirname, '..', 'workspace', id);
     const port = nextPort++;
 
     try {
+        await pool.query('UPDATE deployments SET status = $1 WHERE id = $2', ['building', deploymentId]);
+
         await job.log('Cloning repository...');
         await runLogged(job, 'git', ['clone', '--depth', '1', repoUrl, dir], 60000);
 
@@ -73,8 +75,20 @@ const worker = new Worker('deploys', async (job) => {
         }
         if (!alive) throw new Error('App crashed right after starting');
 
+        const url = `http://localhost:${port}`;
+        await pool.query(
+            'UPDATE deployments SET status = $1, container_name = $2, url = $3 WHERE id = $4',
+            ['running', id, url, deploymentId]
+        );
+
         await job.log('App is running.');
-        return { id, url: `http://localhost:${port}` };
+        return { id, url };
+    } catch (err) {
+        await pool.query(
+            'UPDATE deployments SET status = $1, error = $2 WHERE id = $3',
+            ['failed', err.message, deploymentId]
+        );
+        throw err;
     } finally {
         fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
     }

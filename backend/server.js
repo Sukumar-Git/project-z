@@ -2,6 +2,7 @@ const express = require('express');
 const { execFile } = require('child_process');
 const util = require('util');
 const { deployQueue } = require('./queue');
+const { pool, init } = require('./db');
 
 const run = util.promisify(execFile);
 const app = express();
@@ -28,8 +29,21 @@ app.post('/deploy', async (req, res) => {
         return res.status(400).json({ error: 'Invalid input' });
     }
 
-    const job = await deployQueue.add('deploy', { repoUrl, dockerfileDir });
-    res.json({ jobId: job.id, status: 'queued' });
+    const { rows } = await pool.query(
+        'INSERT INTO deployments (repo_url, dockerfile_dir) VALUES ($1, $2) RETURNING id',
+        [repoUrl, dockerfileDir]
+    );
+    const deploymentId = rows[0].id;
+
+    const job = await deployQueue.add('deploy', { repoUrl, dockerfileDir, deploymentId });
+    await pool.query('UPDATE deployments SET job_id = $1 WHERE id = $2', [job.id, deploymentId]);
+
+    res.json({ deploymentId, jobId: job.id, status: 'queued' });
+});
+
+app.get('/deployments', async (req, res) => {
+    const { rows } = await pool.query('SELECT * FROM deployments ORDER BY id DESC LIMIT 20');
+    res.json(rows);
 });
 
 app.get('/status/:id', async (req, res) => {
@@ -50,4 +64,6 @@ app.get('/logs/:id', async (req, res) => {
     res.json(logs);
 });
 
-app.listen(4000, () => console.log('Project Z API running on port 4000'));
+init().then(() => {
+    app.listen(4000, () => console.log('Project Z API running on port 4000'));
+});

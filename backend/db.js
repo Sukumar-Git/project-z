@@ -1,0 +1,22 @@
+require('dotenv').config();
+const { Pool } = require('pg');
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+
+async function init() {
+    await pool.query(`
+    CREATE TABLE IF NOT EXISTS deployments (
+      id SERIAL PRIMARY KEY,
+      job_id TEXT,
+      repo_url TEXT NOT NULL,
+      dockerfile_dir TEXT NOT NULL DEFAULT '.',
+      status TEXT NOT NULL DEFAULT 'queued',
+      container_name TEXT,
+      url TEXT,
+      error TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `);
+}
+
+module.exports = { pool, init };
