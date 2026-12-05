@@ -3,11 +3,12 @@ const { execFile } = require('child_process');
 const util = require('util');
 const { deployQueue } = require('./queue');
 const { pool, init } = require('./db');
-
+const cors = require('cors');
 const run = util.promisify(execFile);
 const app = express();
 app.use(express.json());
 
+app.use(cors({ origin: 'http://localhost:5173' }));
 async function isRunning(name) {
     try {
         const { stdout } = await run('docker', ['inspect', '-f', '{{.State.Running}}', name]);
