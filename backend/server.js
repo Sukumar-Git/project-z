@@ -63,6 +63,45 @@ app.get('/logs/:id', async (req, res) => {
     const { logs } = await deployQueue.getJobLogs(req.params.id);
     res.json(logs);
 });
+app.post('/deployments/:id/stop', async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid id' });
+
+    const { rows } = await pool.query('SELECT * FROM deployments WHERE id = $1', [id]);
+    if (!rows.length) return res.status(404).json({ error: 'Deployment not found' });
+    if (rows[0].status !== 'running') return res.status(400).json({ error: 'Not running' });
+
+    try {
+        await run('docker', ['stop', rows[0].container_name]);
+    } catch (err) {
+        // already stopped
+    }
+    await pool.query('UPDATE deployments SET status = $1 WHERE id = $2', ['stopped', id]);
+    res.json({ id, status: 'stopped' });
+});
+
+app.post('/deployments/:id/rollback', async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid id' });
+
+    const { rows } = await pool.query('SELECT * FROM deployments WHERE id = $1', [id]);
+    if (!rows.length) return res.status(404).json({ error: 'Deployment not found' });
+
+    const d = rows[0];
+    const image = d.image || d.container_name;
+    if (!image) return res.status(400).json({ error: 'This deployment has no saved version' });
+
+    const inserted = await pool.query(
+        'INSERT INTO deployments (repo_url, dockerfile_dir, image, rollback_of) VALUES ($1, $2, $3, $4) RETURNING id',
+        [d.repo_url, d.dockerfile_dir, image, id]
+    );
+    const newId = inserted.rows[0].id;
+
+    const job = await deployQueue.add('rollback', { deploymentId: newId, image });
+    await pool.query('UPDATE deployments SET job_id = $1 WHERE id = $2', [job.id, newId]);
+
+    res.json({ deploymentId: newId, jobId: job.id, status: 'queued' });
+});
 
 init().then(() => {
     app.listen(4000, () => console.log('Project Z API running on port 4000'));

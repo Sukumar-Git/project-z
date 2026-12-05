@@ -17,6 +17,8 @@ async function init() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )
   `);
+    await pool.query('ALTER TABLE deployments ADD COLUMN IF NOT EXISTS image TEXT');
+    await pool.query('ALTER TABLE deployments ADD COLUMN IF NOT EXISTS rollback_of INTEGER');
 }
 
 module.exports = { pool, init };
