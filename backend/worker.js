@@ -6,7 +6,7 @@ const fs = require('fs');
 const net = require('net');
 const { connection } = require('./queue');
 const { pool } = require('./db');
-
+const { scanDirectory } = require('./scanner');
 const run = util.promisify(execFile);
 const reservedPorts = new Set();
 
@@ -92,6 +92,14 @@ async function handleDeploy(job) {
 
         await job.log('Cloning repository...');
         await runLogged(job, 'git', ['clone', '--depth', '1', repoUrl, dir], 60000);
+        await job.log('Scanning for secrets and risky patterns...');
+        const scan = scanDirectory(dir, dockerfileDir);
+        await job.log(`Scan complete: ${scan.findings.length} finding(s) in ${scan.scannedFiles} files`);
+        for (const f of scan.findings) {
+            await job.log(`[${f.severity}] ${f.name} (${f.file}:${f.line})`);
+        }
+        await pool.query('UPDATE deployments SET scan = $1 WHERE id = $2', [JSON.stringify(scan.findings), deploymentId]);
+        if (scan.blocked) throw new Error('Blocked: critical security finding (possible leaked secret)');
 
         await job.log('Building image...');
         await runLogged(job, 'docker',

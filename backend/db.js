@@ -4,7 +4,7 @@ const { Pool } = require('pg');
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
 async function init() {
-    await pool.query(`
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS deployments (
       id SERIAL PRIMARY KEY,
       job_id TEXT,
@@ -17,8 +17,9 @@ async function init() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )
   `);
-    await pool.query('ALTER TABLE deployments ADD COLUMN IF NOT EXISTS image TEXT');
-    await pool.query('ALTER TABLE deployments ADD COLUMN IF NOT EXISTS rollback_of INTEGER');
+  await pool.query('ALTER TABLE deployments ADD COLUMN IF NOT EXISTS image TEXT');
+  await pool.query('ALTER TABLE deployments ADD COLUMN IF NOT EXISTS rollback_of INTEGER');
+  await pool.query('ALTER TABLE deployments ADD COLUMN IF NOT EXISTS scan JSONB');
 }
 
 module.exports = { pool, init };
