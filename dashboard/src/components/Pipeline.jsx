@@ -1,13 +1,15 @@
 import { motion } from 'framer-motion';
 import { Check, Loader2, X } from 'lucide-react';
 
-const STEPS = ['Queued', 'Clone', 'Build', 'Start', 'Live'];
+const STEPS = ['Queued', 'Clone', 'Scan', 'Build', 'Start', 'Live'];
+const LIVE = STEPS.length - 1;
 
 export function stageFromLogs(logs = []) {
     const text = logs.join('\n');
-    if (text.includes('App is running') || text.includes('Rollback complete')) return 4;
-    if (text.includes('Starting container') || text.includes('Rolling back')) return 3;
-    if (text.includes('Building image')) return 2;
+    if (text.includes('App is running') || text.includes('Rollback complete')) return LIVE;
+    if (text.includes('Starting container') || text.includes('Rolling back')) return 4;
+    if (text.includes('Building image')) return 3;
+    if (text.includes('Scanning for secrets')) return 2;
     if (text.includes('Cloning repository')) return 1;
     return 0;
 }
@@ -17,8 +19,8 @@ export default function Pipeline({ stage, failed = false }) {
         <div className="pipeline">
             {STEPS.map((label, i) => {
                 const state =
-                    stage === 4 || i < stage ? 'done' : i === stage ? (failed ? 'failed' : 'active') : 'pending';
-                const filled = stage === 4 || i < stage;
+                    stage === LIVE || i < stage ? 'done' : i === stage ? (failed ? 'failed' : 'active') : 'pending';
+                const filled = stage === LIVE || i < stage;
 
                 return (
                     <div className="pstep-wrap" key={label}>

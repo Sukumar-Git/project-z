@@ -14,7 +14,7 @@ const LABELS = {
 
 export default function DeployCard({ onDeployed }) {
     const [repoUrl, setRepoUrl] = useState('');
-    const [dir, setDir] = useState('.');
+    const [dir, setDir] = useState('');
     const [state, setState] = useState('idle');
     const [message, setMessage] = useState('');
 
@@ -58,10 +58,9 @@ export default function DeployCard({ onDeployed }) {
                 <div>
                     <label>GitHub repository</label>
                     <input
-                        className={invalid ? 'invalid' : ''}
-                        placeholder="https://github.com/user/repo"
-                        value={repoUrl}
-                        onChange={(e) => setRepoUrl(e.target.value)}
+                        placeholder="Repo root (or e.g. app/server)"
+                        value={dir}
+                        onChange={(e) => setDir(e.target.value)}
                     />
                 </div>
                 <div>
