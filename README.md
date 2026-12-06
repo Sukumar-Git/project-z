@@ -1,6 +1,88 @@
-# Project Z
+# \# Project Z
 
-A deployment platform: paste a GitHub repo, get a live URL.
-Built to learn how platforms like Vercel work under the hood.
+# 
 
-Status: in progress
+# A self-hosted deployment platform. Paste a GitHub repo and Project Z scans it, builds it in a hardened Docker container, and gives you a live URL.
+
+# 
+
+# \## Features
+
+# \- One-click deploy from a GitHub URL (monorepo folder support)
+
+# \- Job queue with BullMQ and Redis (2 parallel workers)
+
+# \- \*\*Security scanner\*\*: finds leaked secrets and risky Dockerfile patterns, and blocks critical findings before the build
+
+# \- \*\*Hardened containers\*\*: non-root user, memory, CPU and PID limits, no swap, read-only filesystem, all capabilities dropped, `no-new-privileges`
+
+# \- Health check after start, and OOM detection (exit code 137)
+
+# \- Deployment history in PostgreSQL, with one-click stop and rollback
+
+# \- Live build logs and an animated React dashboard
+
+# 
+
+# \## Architecture
+
+# 
+
+# ```
+
+# Dashboard (React) --> API (Express) --> Redis queue --> Worker
+
+# &#x20;                         |                              |
+
+# &#x20;                     PostgreSQL        clone -> scan -> build -> run (Docker)
+
+# ```
+
+# 
+
+# \## Security model
+
+# Every deployed repo is untrusted code, so:
+
+# \- The repo URL is validated with a strict regex, and commands run with an args array and no shell (no command injection).
+
+# \- Queries are parameterized (no SQL injection).
+
+# \- Containers run as a non-root user with memory, CPU and PID limits. The Docker socket is never mounted and `--privileged` is never used.
+
+# \- Clone and build have timeouts, and the workspace is always cleaned up.
+
+# \- Secret values are never stored. Only the file name, line number and rule are saved.
+
+# 
+
+# \## Tech stack
+
+# Node.js, Express, BullMQ, Redis, PostgreSQL, Docker, React, Vite, Framer Motion
+
+# 
+
+# \## Run locally
+
+# ```
+
+# docker start redis pg
+
+# cd backend \&\& npm install
+
+# node server.js        # terminal 1
+
+# node worker.js        # terminal 2
+
+# cd dashboard \&\& npm install \&\& npm run dev   # terminal 3
+
+# ```
+
+# Open http://localhost:5173
+
+# 
+
+# \## Roadmap
+
+# GitHub webhook auto-deploy, fixed project URLs with Nginx, gVisor/Firecracker isolation, dependency (npm audit) scanning.
+
