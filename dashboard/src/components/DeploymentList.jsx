@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { ExternalLink, Square, Undo2, Loader2, Inbox } from 'lucide-react';
+import { ExternalLink, Square, Undo2, Loader2, Inbox, Terminal } from 'lucide-react';
+import Pipeline, { stageFromLogs } from './Pipeline.jsx';
 
 function repoName(url) {
     return url.replace('https://github.com/', '').replace(/\.git$/, '');
@@ -24,7 +25,7 @@ function Badge({ status }) {
     );
 }
 
-export default function DeploymentList({ deployments, busyId, onStop, onRollback }) {
+export default function DeploymentList({ deployments, liveLogs, busyId, onStop, onRollback, onLogs }) {
     if (deployments === null) {
         return (
             <div className="list">
@@ -49,9 +50,10 @@ export default function DeploymentList({ deployments, busyId, onStop, onRollback
             <AnimatePresence initial={false} mode="popLayout">
                 {deployments.map((d) => {
                     const busy = busyId === d.id;
+                    const active = d.status === 'queued' || d.status === 'building';
                     const canStop = d.status === 'running';
                     const hasVersion = Boolean(d.image || d.container_name);
-                    const canRollback = hasVersion && d.status !== 'queued' && d.status !== 'building';
+                    const canRollback = hasVersion && !active;
 
                     return (
                         <motion.div
@@ -70,6 +72,16 @@ export default function DeploymentList({ deployments, busyId, onStop, onRollback
                                 </div>
 
                                 <div className="dep-actions">
+                                    {d.job_id && (
+                                        <motion.button
+                                            className="btn ghost"
+                                            whileTap={{ scale: 0.95 }}
+                                            onClick={() => onLogs(d.id)}
+                                        >
+                                            <Terminal size={14} />
+                                            Logs
+                                        </motion.button>
+                                    )}
                                     {canStop && (
                                         <motion.button
                                             className="btn ghost danger"
@@ -100,6 +112,8 @@ export default function DeploymentList({ deployments, busyId, onStop, onRollback
                                 <span>{timeAgo(d.created_at)}</span>
                                 {d.rollback_of && <span>rollback of #{d.rollback_of}</span>}
                             </div>
+
+                            {active && <Pipeline stage={stageFromLogs(liveLogs[d.job_id])} />}
 
                             {d.url && d.status === 'running' && (
                                 <a className="url" href={d.url} target="_blank" rel="noreferrer">

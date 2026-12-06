@@ -18,3 +18,4 @@ export const deploy = (repoUrl, dockerfileDir) =>
 
 export const stopDeployment = (id) => request(`/deployments/${id}/stop`, { method: 'POST' });
 export const rollbackDeployment = (id) => request(`/deployments/${id}/rollback`, { method: 'POST' });
+export const getLogs = (jobId) => request(`/logs/${jobId}`);

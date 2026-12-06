@@ -1,24 +1,65 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Rocket } from 'lucide-react';
 import DeployCard from './components/DeployCard.jsx';
 import DeploymentList from './components/DeploymentList.jsx';
-import { getDeployments, stopDeployment, rollbackDeployment } from './api.js';
+import LogsDrawer from './components/LogsDrawer.jsx';
+import Toasts from './components/Toasts.jsx';
+import ConfirmDialog from './components/ConfirmDialog.jsx';
+import { getDeployments, getLogs, stopDeployment, rollbackDeployment } from './api.js';
 
 export default function App() {
   const [deployments, setDeployments] = useState(null);
+  const [liveLogs, setLiveLogs] = useState({});
   const [online, setOnline] = useState(true);
   const [busyId, setBusyId] = useState(null);
-  const [notice, setNotice] = useState('');
+  const [toasts, setToasts] = useState([]);
+  const [logsId, setLogsId] = useState(null);
+  const [dialog, setDialog] = useState(null);
+  const lastStatus = useRef(null);
+
+  const toast = useCallback((type, message) => {
+    const id = Date.now() + Math.random();
+    setToasts((list) => [...list, { id, type, message }]);
+    setTimeout(() => setToasts((list) => list.filter((t) => t.id !== id)), 4500);
+  }, []);
+
+  const dismiss = (id) => setToasts((list) => list.filter((t) => t.id !== id));
 
   const load = useCallback(async () => {
     try {
-      setDeployments(await getDeployments());
+      const data = await getDeployments();
+      setDeployments(data);
       setOnline(true);
+
+      if (lastStatus.current) {
+        for (const d of data) {
+          const before = lastStatus.current[d.id];
+          if (before && before !== d.status) {
+            if (d.status === 'running') toast('success', `Deployment #${d.id} is live`);
+            if (d.status === 'failed') toast('error', `Deployment #${d.id} failed`);
+          }
+        }
+      }
+      lastStatus.current = Object.fromEntries(data.map((d) => [d.id, d.status]));
+
+      const active = data.filter(
+        (d) => d.job_id && (d.status === 'queued' || d.status === 'building')
+      );
+      const entries = await Promise.all(
+        active.map(async (d) => {
+          try {
+            return [d.job_id, await getLogs(d.job_id)];
+          } catch (err) {
+            return [d.job_id, []];
+          }
+        })
+      );
+      setLiveLogs(Object.fromEntries(entries));
     } catch (err) {
       setOnline(false);
     }
-  }, []);
+  }, [toast]);
 
   useEffect(() => {
     load();
@@ -26,24 +67,46 @@ export default function App() {
     return () => clearInterval(timer);
   }, [load]);
 
-  useEffect(() => {
-    if (!notice) return;
-    const timer = setTimeout(() => setNotice(''), 4000);
-    return () => clearTimeout(timer);
-  }, [notice]);
-
-  async function act(id, action) {
+  async function act(id, action, successMessage) {
     setBusyId(id);
-    setNotice('');
     try {
       await action(id);
+      toast('success', successMessage);
       await load();
     } catch (err) {
-      setNotice(err.message);
+      toast('error', err.message);
     } finally {
       setBusyId(null);
     }
   }
+
+  function askStop(id) {
+    setDialog({
+      title: `Stop deployment #${id}?`,
+      message: 'The app will go offline. You can roll back to it later.',
+      confirmLabel: 'Stop app',
+      danger: true,
+      run: () => act(id, stopDeployment, `Deployment #${id} stopped`),
+    });
+  }
+
+  function askRollback(id) {
+    setDialog({
+      title: `Roll back to #${id}?`,
+      message: 'Project Z will start the saved version of this deployment on a new port. No rebuild needed.',
+      confirmLabel: 'Roll back',
+      danger: false,
+      run: () => act(id, rollbackDeployment, `Rollback of #${id} queued`),
+    });
+  }
+
+  function confirm() {
+    const { run } = dialog;
+    setDialog(null);
+    run();
+  }
+
+  const logsDeployment = deployments ? deployments.find((d) => d.id === logsId) : null;
 
   return (
     <div className="app">
@@ -54,7 +117,9 @@ export default function App() {
         transition={{ duration: 0.5 }}
       >
         <div className="brand">
-          <div className="logo"><Rocket size={18} /></div>
+          <div className="logo">
+            <Rocket size={18} />
+          </div>
           Project Z
         </div>
         <div className="conn">
@@ -73,20 +138,12 @@ export default function App() {
         <p>Paste a GitHub repo. Project Z builds it safely and gives it a live URL.</p>
       </motion.section>
 
-      <DeployCard onDeployed={load} />
-
-      <AnimatePresence>
-        {notice && (
-          <motion.div
-            className="err notice"
-            initial={{ opacity: 0, y: -8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0 }}
-          >
-            {notice}
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <DeployCard
+        onDeployed={() => {
+          toast('success', 'Deployment queued');
+          load();
+        }}
+      />
 
       <div className="section-title">
         <h2>Deployments</h2>
@@ -95,10 +152,31 @@ export default function App() {
 
       <DeploymentList
         deployments={deployments}
+        liveLogs={liveLogs}
         busyId={busyId}
-        onStop={(id) => act(id, stopDeployment)}
-        onRollback={(id) => act(id, rollbackDeployment)}
+        onStop={askStop}
+        onRollback={askRollback}
+        onLogs={setLogsId}
       />
+
+      <AnimatePresence>
+        {logsDeployment && (
+          <LogsDrawer key="drawer" deployment={logsDeployment} onClose={() => setLogsId(null)} />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {dialog && (
+          <ConfirmDialog
+            key="dialog"
+            dialog={dialog}
+            onCancel={() => setDialog(null)}
+            onConfirm={confirm}
+          />
+        )}
+      </AnimatePresence>
+
+      <Toasts toasts={toasts} onDismiss={dismiss} />
     </div>
   );
 }
