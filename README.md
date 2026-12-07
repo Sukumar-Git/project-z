@@ -1,34 +1,19 @@
-# \# Project Z
+# Project Z
 
-# 
+A self-hosted deployment platform. Paste a GitHub repo and Project Z scans it for secrets, builds it in a hardened Docker container, and gives you a live URL.
 
-# A self-hosted deployment platform. Paste a GitHub repo and Project Z scans it, builds it in a hardened Docker container, and gives you a live URL.
+## Features
+- One-click deploy from a GitHub URL, with monorepo folder support
+- Job queue (BullMQ + Redis) with 2 parallel workers
+- **Security scanner**: detects leaked secrets, committed `.env` files and risky Dockerfile patterns. Critical findings block the deploy before the build starts
+- **Hardened containers**: non-root user, memory, CPU and PID limits, swap disabled, read-only filesystem, all capabilities dropped, `no-new-privileges`
+- Health check after start, and out-of-memory detection (exit code 137)
+- Deployment history in PostgreSQL, with one-click stop and rollback
+- Live build logs, an animated pipeline and a React dashboard
 
-# 
+## Architecture
 
-# \## Features
-
-# \- One-click deploy from a GitHub URL (monorepo folder support)
-
-# \- Job queue with BullMQ and Redis (2 parallel workers)
-
-# \- \*\*Security scanner\*\*: finds leaked secrets and risky Dockerfile patterns, and blocks critical findings before the build
-
-# \- \*\*Hardened containers\*\*: non-root user, memory, CPU and PID limits, no swap, read-only filesystem, all capabilities dropped, `no-new-privileges`
-
-# \- Health check after start, and OOM detection (exit code 137)
-
-# \- Deployment history in PostgreSQL, with one-click stop and rollback
-
-# \- Live build logs and an animated React dashboard
-
-# 
-
-# \## Architecture
-
-# 
-
-# ```mermaid
+```mermaid
 flowchart LR
     U[Dashboard<br/>React + Vite] -->|POST /deploy| A[API<br/>Express]
     A -->|insert row| P[(PostgreSQL)]
@@ -44,59 +29,53 @@ flowchart LR
     U -->|poll every 2s| A
 ```
 
-# Dashboard (React) --> API (Express) --> Redis queue --> Worker
+## Security model
+Every deployed repo is untrusted code, so:
+- The repo URL is validated with a strict regex, and commands run with an args array and no shell (no command injection).
+- Database queries are parameterized (no SQL injection).
+- Containers run as a non-root user with memory, CPU and PID limits. The Docker socket is never mounted and `--privileged` is never used.
+- Clone and build have timeouts, and the workspace is always cleaned up.
+- Secret values are never stored. Only the rule, file name and line number are saved.
 
-# &#x20;                         |                              |
+## Results
+- API: **859 req/s** at **p95 130 ms** (50 concurrent clients, 1000 requests, `GET /deployments` backed by PostgreSQL, 0 failures)
+- Queue: 6 simultaneous deploys accepted in **115 ms**, never more than **2 building at once**, all 6 live in **26.5 s** (warm Docker cache)
+- Scanner: 7 automated tests (`npm test` in `backend`). It blocked a deploy of this very repo when it found AWS-key-shaped test strings.
+- Attack tests: a memory bomb is killed by the 256 MB limit, and an injection string in the repo URL is rejected
 
-# &#x20;                     PostgreSQL        clone -> scan -> build -> run (Docker)
+## Tech stack
+Node.js, Express, BullMQ, Redis, PostgreSQL, Docker, React, Vite, Framer Motion
 
-# ```
+## Run locally
+Requirements: Node.js 20+, Docker Desktop.
 
-# 
+```bash
+docker start redis pg        # Redis and PostgreSQL containers
 
-# \## Security model
+cd backend
+npm install
+node server.js               # terminal 1: API on :4000
+node worker.js               # terminal 2: build worker
 
-# Every deployed repo is untrusted code, so:
+cd dashboard
+npm install
+npm run dev                  # terminal 3: dashboard on :5173
+```
 
-# \- The repo URL is validated with a strict regex, and commands run with an args array and no shell (no command injection).
+Create `backend/.env`:
+```
+DATABASE_URL=postgres://postgres:devpassword@127.0.0.1:5432/projectz
+```
 
-# \- Queries are parameterized (no SQL injection).
+Run the tests, load test and stress test:
+```bash
+cd backend && npm test
+node backend/loadtest.js http://localhost:4000/deployments 1000 50
+node backend/stresstest.js 6
+```
 
-# \- Containers run as a non-root user with memory, CPU and PID limits. The Docker socket is never mounted and `--privileged` is never used.
-
-# \- Clone and build have timeouts, and the workspace is always cleaned up.
-
-# \- Secret values are never stored. Only the file name, line number and rule are saved.
-
-# 
-
-# \## Tech stack
-
-# Node.js, Express, BullMQ, Redis, PostgreSQL, Docker, React, Vite, Framer Motion
-
-# 
-
-# \## Run locally
-
-# ```
-
-# docker start redis pg
-
-# cd backend \&\& npm install
-
-# node server.js        # terminal 1
-
-# node worker.js        # terminal 2
-
-# cd dashboard \&\& npm install \&\& npm run dev   # terminal 3
-
-# ```
-
-# Open http://localhost:5173
-
-# 
-
-# \## Roadmap
-
-# GitHub webhook auto-deploy, fixed project URLs with Nginx, gVisor/Firecracker isolation, dependency (npm audit) scanning.
-
+## Roadmap
+- GitHub webhook auto-deploy on push
+- Fixed project URLs with Nginx
+- Stronger isolation with gVisor or Firecracker
+- Dependency (`npm audit`) scanning
