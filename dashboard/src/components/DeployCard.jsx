@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Rocket, Loader2, Check, AlertCircle } from 'lucide-react';
+import { deploy } from '../api.js';
 
 const GITHUB = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+(\.git)?$/;
 
-export default function DeployCard({ onDeploy }) {
+export default function DeployCard({ onDeployed }) {
     const [repoUrl, setRepoUrl] = useState('');
     const [dir, setDir] = useState('');
     const [state, setState] = useState('idle'); // idle | loading | done | error
@@ -18,10 +19,11 @@ export default function DeployCard({ onDeploy }) {
         setState('loading');
         setMessage('');
         try {
-            await onDeploy(repoUrl.trim(), dir.trim());
+            await deploy(repoUrl.trim(), dir.trim());
             setState('done');
             setRepoUrl('');
             setDir('');
+            if (onDeployed) onDeployed();
             setTimeout(() => setState('idle'), 1800);
         } catch (err) {
             setState('error');

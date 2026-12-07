@@ -1,99 +1,107 @@
+require('dotenv').config();
 const { Worker } = require('bullmq');
 const { spawn, execFile } = require('child_process');
-const util = require('util');
+const { promisify } = require('util');
+const net = require('net');
 const path = require('path');
 const fs = require('fs');
-const net = require('net');
 const { connection } = require('./queue');
 const { pool } = require('./db');
 const { scanDirectory } = require('./scanner');
-const run = util.promisify(execFile);
+
+const run = promisify(execFile);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const reservedPorts = new Set();
 
-function isPortFree(port) {
+function isFree(port) {
     return new Promise((resolve) => {
-        const server = net.createServer();
-        server.once('error', () => resolve(false));
-        server.once('listening', () => server.close(() => resolve(true)));
-        server.listen(port, '0.0.0.0');
+        const srv = net.createServer();
+        srv.once('error', () => resolve(false));
+        srv.once('listening', () => srv.close(() => resolve(true)));
+        srv.listen(port);
     });
 }
 
 async function getFreePort() {
-    for (let port = 5000; port < 6000; port++) {
-        if (reservedPorts.has(port)) continue;
-        reservedPorts.add(port);
-        if (await isPortFree(port)) return port;
+    for (let p = 5000; p < 6000; p++) {
+        if (reservedPorts.has(p)) continue;
+        if (await isFree(p)) {
+            reservedPorts.add(p);
+            return p;
+        }
     }
-    throw new Error('No free ports');
+    throw new Error('No free port available');
 }
 
+// run a command, send each output line to the job logs, kill it on timeout
 function runLogged(job, cmd, args, timeoutMs) {
     return new Promise((resolve, reject) => {
-        const p = spawn(cmd, args);
-        const timer = setTimeout(() => {
-            p.kill();
-            reject(new Error(`${cmd} timed out`));
-        }, timeoutMs);
+        const child = spawn(cmd, args, { shell: false });
+        let tail = '';
+        let timedOut = false;
+        const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, timeoutMs);
 
-        const onData = (data) =>
-            data.toString().split('\n').filter(Boolean).forEach((line) => job.log(line));
-
-        p.stdout.on('data', onData);
-        p.stderr.on('data', onData);
-        p.on('error', (err) => { clearTimeout(timer); reject(err); });
-        p.on('close', (code) => {
+        const onData = (chunk) => {
+            const text = chunk.toString();
+            tail = (tail + text).slice(-400);
+            text.split(/\r?\n/).filter(Boolean).forEach((line) => job.log(line));
+        };
+        child.stdout.on('data', onData);
+        child.stderr.on('data', onData);
+        child.on('error', (err) => { clearTimeout(timer); reject(err); });
+        child.on('close', (code) => {
             clearTimeout(timer);
-            code === 0 ? resolve() : reject(new Error(`${cmd} exited with code ${code}`));
+            if (timedOut) return reject(new Error(`${cmd} timed out after ${timeoutMs / 1000}s`));
+            if (code !== 0) return reject(new Error(`${cmd} exited with code ${code}`));
+            resolve();
         });
     });
 }
 
-// Starts a locked-down container from an image and checks it stays alive
 async function startContainer(job, name, image, port) {
     await job.log('Starting container...');
     await run('docker', [
         'run', '-d', '--rm',
-        '--pull=never',
         '--name', name,
         '-p', `${port}:3000`,
         '--user', '1000:1000',
-        '--memory=256m',
-        '--memory-swap=256m',
+        '--memory=256m', '--memory-swap=256m',
         '--cpus=0.5',
         '--pids-limit=100',
-        '--read-only',
-        '--tmpfs', '/tmp',
+        '--read-only', '--tmpfs', '/tmp',
         '--cap-drop=ALL',
         '--security-opt', 'no-new-privileges',
+        '--pull=never',
         image,
     ]);
 
-    await job.log('Checking app health...');
-    await new Promise((resolve) => setTimeout(resolve, 3000));
-
+    await sleep(3000); // health check: is it still alive after 3s?
     let alive = false;
     try {
-        const { stdout } = await run('docker', ['inspect', '-f', '{{.State.Running}}', name]);
-        alive = stdout.trim() === 'true';
-    } catch (err) {
-        alive = false;
-    }
+        const out = await run('docker', ['inspect', '-f', '{{.State.Running}}', name]);
+        alive = out.stdout.trim() === 'true';
+    } catch { alive = false; }
     if (!alive) throw new Error('App crashed right after starting');
+    await job.log(`App is running on http://localhost:${port}`);
 }
 
 async function handleDeploy(job) {
-    const { repoUrl, dockerfileDir, deploymentId } = job.data;
-    const id = `app${job.id}-${Date.now()}`;
-    const dir = path.join(__dirname, '..', 'workspace', id);
+    const { deploymentId, repoUrl, dockerfileDir } = job.data;
+    const workRoot = path.join(__dirname, '..', 'workspace');
+    const dir = path.join(workRoot, `job-${job.id}`);
+    const image = `pz-dep-${deploymentId}`;
+    const name = `pz-${deploymentId}-${Date.now()}`;
+    let port;
 
     try {
-        await pool.query('UPDATE deployments SET status = $1 WHERE id = $2', ['building', deploymentId]);
+        await pool.query(`UPDATE deployments SET status = 'building' WHERE id = $1`, [deploymentId]);
+        fs.mkdirSync(workRoot, { recursive: true });
 
         await job.log('Cloning repository...');
-        await runLogged(job, 'git', ['clone', '--depth', '1', repoUrl, dir], 60000);
+        await runLogged(job, 'git', ['clone', '--depth', '1', repoUrl, dir], 60_000);
+
         await job.log('Scanning for secrets and risky patterns...');
-        const scan = scanDirectory(dir, dockerfileDir);
+        const scan = scanDirectory(dir, dockerfileDir || '.');
         await job.log(`Scan complete: ${scan.findings.length} finding(s) in ${scan.scannedFiles} files`);
         for (const f of scan.findings) {
             await job.log(`[${f.severity}] ${f.name} (${f.file}:${f.line})`);
@@ -101,66 +109,80 @@ async function handleDeploy(job) {
         await pool.query('UPDATE deployments SET scan = $1 WHERE id = $2', [JSON.stringify(scan.findings), deploymentId]);
         if (scan.blocked) throw new Error('Blocked: critical security finding (possible leaked secret)');
 
+        const context = path.resolve(dir, dockerfileDir || '.');
+        if (!context.startsWith(path.resolve(dir))) throw new Error('Folder is outside the repo');
+        if (!fs.existsSync(context)) throw new Error(`Folder not found in repo: ${dockerfileDir}`);
+
         await job.log('Building image...');
-        await runLogged(job, 'docker',
-            ['build', '--progress=plain', '-t', id, path.join(dir, dockerfileDir)], 180000);
+        await runLogged(job, 'docker', ['build', '--progress=plain', '-t', image, context], 180_000);
 
-        const port = await getFreePort();
-        await startContainer(job, id, id, port);
+        port = await getFreePort();
+        await startContainer(job, name, image, port);
 
-        const url = `http://localhost:${port}`;
         await pool.query(
-            'UPDATE deployments SET status = $1, container_name = $2, image = $3, url = $4 WHERE id = $5',
-            ['running', id, id, url, deploymentId]
+            `UPDATE deployments SET status = 'running', container_name = $1, image = $2, url = $3 WHERE id = $4`,
+            [name, image, `http://localhost:${port}`, deploymentId]
         );
 
-        await job.log('App is running.');
-        return { id, url };
+        // the new version is live: stop older running versions of the same repo + folder
+        try {
+            const cleanRepo = repoUrl.replace(/\.git$/, '');
+            const old = await pool.query(
+                `SELECT id, container_name FROM deployments
+         WHERE regexp_replace(repo_url, '\\.git$', '') = $1
+           AND COALESCE(NULLIF(dockerfile_dir, '.'), '') = $2
+           AND status = 'running' AND id < $3`,
+                [cleanRepo, dockerfileDir || '', deploymentId]
+            );
+            for (const o of old.rows) {
+                try { await run('docker', ['stop', o.container_name]); } catch { /* already gone */ }
+                await pool.query(`UPDATE deployments SET status = 'stopped' WHERE id = $1`, [o.id]);
+                await job.log(`Stopped previous version #${o.id}`);
+            }
+        } catch (e) {
+            await job.log(`Could not clean up old versions: ${e.message}`);
+        }
+
+        return { url: `http://localhost:${port}` };
+
     } catch (err) {
-        await pool.query(
-            'UPDATE deployments SET status = $1, error = $2 WHERE id = $3',
-            ['failed', err.message, deploymentId]
-        );
+        await pool.query(`UPDATE deployments SET status = 'failed', error = $1 WHERE id = $2`, [err.message, deploymentId]);
         throw err;
     } finally {
-        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+        if (port) reservedPorts.delete(port);
+        fs.rmSync(dir, { recursive: true, force: true });
     }
 }
 
 async function handleRollback(job) {
     const { deploymentId, image } = job.data;
-    const id = `${image}-r${Date.now()}`;
-
+    const name = `${image}-r${Date.now()}`;
+    let port;
     try {
-        await pool.query('UPDATE deployments SET status = $1 WHERE id = $2', ['building', deploymentId]);
-        await job.log(`Rolling back to saved version ${image}...`);
-
-        const port = await getFreePort();
-        await startContainer(job, id, image, port);
-
-        const url = `http://localhost:${port}`;
+        await pool.query(`UPDATE deployments SET status = 'building' WHERE id = $1`, [deploymentId]);
+        await job.log(`Rolling back to image ${image}...`);
+        port = await getFreePort();
+        await startContainer(job, name, image, port);
+        await job.log('Rollback complete');
         await pool.query(
-            'UPDATE deployments SET status = $1, container_name = $2, url = $3 WHERE id = $4',
-            ['running', id, url, deploymentId]
+            `UPDATE deployments SET status = 'running', container_name = $1, url = $2 WHERE id = $3`,
+            [name, `http://localhost:${port}`, deploymentId]
         );
-
-        await job.log('Rollback complete, app is running.');
-        return { id, url };
+        return { url: `http://localhost:${port}` };
     } catch (err) {
-        await pool.query(
-            'UPDATE deployments SET status = $1, error = $2 WHERE id = $3',
-            ['failed', err.message, deploymentId]
-        );
+        await pool.query(`UPDATE deployments SET status = 'failed', error = $1 WHERE id = $2`, [err.message, deploymentId]);
         throw err;
+    } finally {
+        if (port) reservedPorts.delete(port);
     }
 }
 
-const worker = new Worker('deploys', async (job) => {
-    if (job.name === 'rollback') return handleRollback(job);
-    return handleDeploy(job);
-}, { connection, concurrency: 2 });
+const worker = new Worker(
+    'deploys',
+    (job) => (job.name === 'rollback' ? handleRollback(job) : handleDeploy(job)),
+    { connection, concurrency: 2 }
+);
 
-worker.on('completed', (job) => console.log(`Job ${job.id} done`));
-worker.on('failed', (job, err) => console.log(`Job ${job.id} failed: ${err.message}`));
-
+worker.on('failed', (job, err) => console.log(`Job ${job && job.id} failed: ${err.message}`));
+worker.on('completed', (job) => console.log(`Job ${job.id} completed`));
 console.log('Worker waiting for jobs...');
