@@ -1,99 +1,90 @@
 import { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Rocket, Loader2, CheckCircle2, AlertCircle } from 'lucide-react';
-import { deploy } from '../api.js';
+import { Rocket, Loader2, Check, AlertCircle } from 'lucide-react';
 
-const GITHUB_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+(\.git)?$/;
+const GITHUB = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+(\.git)?$/;
 
-const LABELS = {
-    idle: ['Deploy', Rocket],
-    loading: ['Queuing...', Loader2],
-    success: ['Queued!', CheckCircle2],
-    error: ['Try again', AlertCircle],
-};
-
-export default function DeployCard({ onDeployed }) {
+export default function DeployCard({ onDeploy }) {
     const [repoUrl, setRepoUrl] = useState('');
     const [dir, setDir] = useState('');
-    const [state, setState] = useState('idle');
+    const [state, setState] = useState('idle'); // idle | loading | done | error
     const [message, setMessage] = useState('');
 
-    const invalid = repoUrl !== '' && !GITHUB_URL.test(repoUrl.trim());
-    const [text, Icon] = LABELS[state];
+    const invalid = repoUrl.trim() !== '' && !GITHUB.test(repoUrl.trim());
 
-    async function submit(event) {
-        event.preventDefault();
-        const url = repoUrl.trim();
-
-        if (!GITHUB_URL.test(url) || dir.includes('..')) {
-            setState('error');
-            setMessage('Enter a valid GitHub repo URL');
-            setTimeout(() => setState('idle'), 2000);
-            return;
-        }
-
+    async function submit(e) {
+        e.preventDefault();
+        if (!GITHUB.test(repoUrl.trim()) || state === 'loading') return;
         setState('loading');
         setMessage('');
         try {
-            await deploy(url, dir.trim() || '.');
-            setState('success');
+            await onDeploy(repoUrl.trim(), dir.trim());
+            setState('done');
             setRepoUrl('');
-            onDeployed();
+            setDir('');
+            setTimeout(() => setState('idle'), 1800);
         } catch (err) {
             setState('error');
-            setMessage(err.message);
+            setMessage(err.message || 'Could not start the deploy');
+            setTimeout(() => setState('idle'), 3000);
         }
-        setTimeout(() => setState('idle'), 2200);
     }
 
     return (
-        <motion.form
-            className="card deploy-form"
-            onSubmit={submit}
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5, delay: 0.15 }}
-        >
-            <div className="row">
-                <div>
-                    <label>GitHub repository</label>
+        <form className="dc" onSubmit={submit}>
+            <div className="dc-row">
+                <label className="dc-field dc-grow">
+                    <span>GitHub repository</span>
                     <input
+                        type="text"
+                        name="repo"
+                        autoComplete="off"
+                        placeholder="https://github.com/user/repo"
+                        value={repoUrl}
+                        onChange={(e) => setRepoUrl(e.target.value)}
+                        className={invalid ? 'bad' : ''}
+                    />
+                </label>
+
+                <label className="dc-field dc-folder">
+                    <span>Dockerfile folder</span>
+                    <input
+                        type="text"
+                        name="folder"
+                        autoComplete="off"
                         placeholder="Repo root (or e.g. app/server)"
                         value={dir}
                         onChange={(e) => setDir(e.target.value)}
                     />
-                </div>
-                <div>
-                    <label>Dockerfile folder</label>
-                    <input value={dir} onChange={(e) => setDir(e.target.value)} />
-                </div>
+                </label>
             </div>
 
-            <div className="hint">
-                {invalid ? 'Use a link like https://github.com/user/repo' : message}
-            </div>
+            <AnimatePresence>
+                {(invalid || message) && (
+                    <motion.div
+                        className="dc-msg"
+                        initial={{ opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: 'auto' }}
+                        exit={{ opacity: 0, height: 0 }}
+                    >
+                        <AlertCircle size={14} />
+                        {invalid ? 'Use a link like https://github.com/user/repo' : message}
+                    </motion.div>
+                )}
+            </AnimatePresence>
 
             <motion.button
                 type="submit"
-                className={`btn ${state}`}
-                disabled={state === 'loading'}
-                whileHover={{ scale: 1.02 }}
-                whileTap={{ scale: 0.97 }}
+                className={`dc-btn ${state}`}
+                whileHover={{ scale: 1.01 }}
+                whileTap={{ scale: 0.98 }}
+                disabled={state === 'loading' || repoUrl.trim() === '' || invalid}
             >
-                <AnimatePresence mode="wait">
-                    <motion.span
-                        key={state}
-                        className="btn-label"
-                        initial={{ opacity: 0, y: 8 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: -8 }}
-                        transition={{ duration: 0.15 }}
-                    >
-                        <Icon size={16} className={state === 'loading' ? 'spin' : ''} />
-                        {text}
-                    </motion.span>
-                </AnimatePresence>
+                {state === 'loading' && <Loader2 size={16} className="spin" />}
+                {state === 'done' && <Check size={16} />}
+                {(state === 'idle' || state === 'error') && <Rocket size={16} />}
+                {state === 'loading' ? 'Starting...' : state === 'done' ? 'Queued!' : 'Deploy'}
             </motion.button>
-        </motion.form>
+        </form>
     );
 }

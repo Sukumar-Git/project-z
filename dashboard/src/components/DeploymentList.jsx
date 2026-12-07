@@ -7,7 +7,7 @@ export default function DeploymentList({ deployments, liveLogs = {}, onLogs, onS
     return (
         <div className="list">
             <AnimatePresence initial={false}>
-                {deployments.map((d) => {
+                {(deployments || []).map((d) => {
                     const active = d.status === 'queued' || d.status === 'building';
                     const failed = d.status === 'failed';
                     return (

@@ -28,7 +28,21 @@
 
 # 
 
-# ```
+# ```mermaid
+flowchart LR
+    U[Dashboard<br/>React + Vite] -->|POST /deploy| A[API<br/>Express]
+    A -->|insert row| P[(PostgreSQL)]
+    A -->|add job| R[(Redis<br/>BullMQ queue)]
+    R --> W[Worker x2]
+    W --> C[git clone]
+    C --> S[Security scan]
+    S -->|clean| B[docker build]
+    S -.->|critical finding| X[Blocked]
+    B --> D[Hardened container<br/>non-root, limits, read-only]
+    D --> L[Live URL]
+    W -->|status + logs| P
+    U -->|poll every 2s| A
+```
 
 # Dashboard (React) --> API (Express) --> Redis queue --> Worker
 
