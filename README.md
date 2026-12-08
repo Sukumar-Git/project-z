@@ -81,8 +81,8 @@ node backend/fakepush.js
 ```
 
 ## Roadmap
-- Stop the old container automatically after a successful redeploy
+- Zero leftover containers: a successful redeploy stops the previous version, which stays available for rollback
 - Fixed project URLs with Nginx
 - Hosting online, so real GitHub webhooks can reach the API
 - Stronger isolation with gVisor or Firecracker
-- Dependency (`npm audit`) scanning
+- Dependency (`npm audit`) scanninga

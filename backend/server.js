@@ -70,9 +70,9 @@ app.post('/deployments/:id/rollback', async (req, res) => {
     const d = rows[0];
     if (!d || !d.image) return res.status(404).json({ error: 'No saved image to roll back to' });
     const ins = await pool.query(
-        `INSERT INTO deployments (repo_url, dockerfile_dir, status, image, rollback_of)
-     VALUES ($1, $2, 'queued', $3, $4) RETURNING id`,
-        [d.repo_url, d.dockerfile_dir, d.image, d.id]
+        `INSERT INTO deployments (repo_url, dockerfile_dir, status, image, rollback_of, slug)
+     VALUES ($1, $2, 'queued', $3, $4, $5) RETURNING id`,
+        [d.repo_url, d.dockerfile_dir, d.image, d.id, d.slug]
     );
     const job = await deployQueue.add('rollback', { deploymentId: ins.rows[0].id, image: d.image });
     await pool.query('UPDATE deployments SET job_id = $1 WHERE id = $2', [String(job.id), ins.rows[0].id]);

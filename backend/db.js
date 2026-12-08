@@ -20,6 +20,7 @@ async function init() {
   await pool.query('ALTER TABLE deployments ADD COLUMN IF NOT EXISTS image TEXT');
   await pool.query('ALTER TABLE deployments ADD COLUMN IF NOT EXISTS rollback_of INTEGER');
   await pool.query('ALTER TABLE deployments ADD COLUMN IF NOT EXISTS scan JSONB');
+  await pool.query('ALTER TABLE deployments ADD COLUMN IF NOT EXISTS slug TEXT');
 }
 
 module.exports = { pool, init };

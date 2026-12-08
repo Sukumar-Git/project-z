@@ -3,7 +3,7 @@ import { ScrollText, Square, RotateCcw, ExternalLink } from 'lucide-react';
 import Pipeline, { stageFromLogs } from './Pipeline.jsx';
 import SecurityPanel from './SecurityPanel.jsx';
 
-export default function DeploymentList({ deployments, liveLogs = {}, onLogs, onStop, onRollback }) {
+export default function DeploymentList({ deployments, liveLogs = {}, busyId, onLogs, onStop, onRollback }) {
     return (
         <div className="list">
             <AnimatePresence initial={false}>
@@ -36,20 +36,20 @@ export default function DeploymentList({ deployments, liveLogs = {}, onLogs, onS
 
                             <div className="card-actions">
                                 {d.url && d.status === 'running' && (
-                                    <a className="btn primary" href={d.url} target="_blank" rel="noreferrer">
+                                    <a className="btn primary" href={d.slug ? `http://${d.slug}.localhost:8080` : d.url} target="_blank" rel="noreferrer">
                                         <ExternalLink size={14} /> Open
                                     </a>
                                 )}
-                                <button className="btn" onClick={() => onLogs(d)}>
+                                <button className="btn" onClick={() => onLogs(d.id)}>
                                     <ScrollText size={14} /> Logs
                                 </button>
                                 {d.status === 'running' && (
-                                    <button className="btn danger" onClick={() => onStop(d)}>
+                                    <button className="btn danger" disabled={busyId === d.id} onClick={() => onStop(d.id)}>
                                         <Square size={14} /> Stop
                                     </button>
                                 )}
                                 {d.image && d.status !== 'running' && !active && (
-                                    <button className="btn" onClick={() => onRollback(d)}>
+                                    <button className="btn" disabled={busyId === d.id} onClick={() => onRollback(d.id)}>
                                         <RotateCcw size={14} /> Rollback
                                     </button>
                                 )}
