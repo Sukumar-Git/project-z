@@ -1,10 +1,12 @@
 # Project Z
 
-A self-hosted deployment platform. Paste a GitHub repo and Project Z scans it for secrets, builds it in a hardened Docker container, and gives you a live URL. Push to GitHub and it redeploys automatically.
+A self-hosted deployment platform. Paste a GitHub repo and Project Z scans it for secrets, builds it in a hardened Docker container, and serves it at a fixed URL. Push to GitHub and it redeploys automatically.
 
 ## Features
 - One-click deploy from a GitHub URL, with monorepo folder support
+- **Fixed project URLs** like `project-z-hello-app.localhost:8080`, served by a built-in reverse proxy. The URL stays the same when a redeploy changes the container port
 - **GitHub webhook auto-deploy**: a push to the default branch redeploys the app. Requests are verified with an HMAC-SHA256 signature, and forged requests are rejected
+- Zero leftover containers: a successful redeploy stops the previous version, which stays available for rollback
 - Job queue (BullMQ + Redis) with 2 parallel workers
 - **Security scanner**: detects leaked secrets, committed `.env` files and risky Dockerfile patterns. Critical findings block the deploy before the build starts
 - **Hardened containers**: non-root user, memory, CPU and PID limits, swap disabled, read-only filesystem, all capabilities dropped, `no-new-privileges`
@@ -26,8 +28,10 @@ flowchart LR
     S -->|clean| B[docker build]
     S -.->|critical finding| X[Blocked]
     B --> D[Hardened container<br/>non-root, limits, read-only]
-    D --> L[Live URL]
     W -->|status + logs| P
+    V[Visitor] -->|name.localhost:8080| Y[Reverse proxy]
+    Y -->|lookup running port| P
+    Y --> D
     U -->|poll every 2s| A
 ```
 
@@ -60,10 +64,11 @@ cd backend
 npm install
 node server.js               # terminal 1: API on :4000
 node worker.js               # terminal 2: build worker
+node proxy.js                # terminal 3: reverse proxy on :8080
 
 cd dashboard
 npm install
-npm run dev                  # terminal 3: dashboard on :5173
+npm run dev                  # terminal 4: dashboard on :5173
 ```
 
 Create `backend/.env`:
@@ -81,8 +86,7 @@ node backend/fakepush.js
 ```
 
 ## Roadmap
-- Zero leftover containers: a successful redeploy stops the previous version, which stays available for rollback
-- Fixed project URLs with Nginx
-- Hosting online, so real GitHub webhooks can reach the API
+- Hosting online, so real GitHub webhooks and public URLs work
 - Stronger isolation with gVisor or Firecracker
-- Dependency (`npm audit`) scanninga
+- Dependency (`npm audit`) scanning
+- Auth and multiple users
