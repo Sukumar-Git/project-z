@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Rocket } from 'lucide-react';
+import { Rocket, LogOut } from 'lucide-react';
 import DeployCard from './components/DeployCard.jsx';
 import DeploymentList from './components/DeploymentList.jsx';
 import LogsDrawer from './components/LogsDrawer.jsx';
 import Toasts from './components/Toasts.jsx';
 import ConfirmDialog from './components/ConfirmDialog.jsx';
-import { getDeployments, getLogs, stopDeployment, rollbackDeployment } from './api.js';
+import AuthScreen from './components/AuthScreen.jsx';
+import { getDeployments, getLogs, stopDeployment, rollbackDeployment, getMe, logout, hasToken } from './api.js';
 
 export default function App() {
+  const [user, setUser] = useState(null);
+  const [checking, setChecking] = useState(hasToken());
   const [deployments, setDeployments] = useState(null);
   const [liveLogs, setLiveLogs] = useState({});
   const [online, setOnline] = useState(true);
@@ -61,11 +64,40 @@ export default function App() {
     }
   }, [toast]);
 
+  // on page load: if we have a saved token, find out who it belongs to
   useEffect(() => {
+    if (!hasToken()) return;
+    getMe()
+      .then(setUser)
+      .catch(() => logout())
+      .finally(() => setChecking(false));
+  }, []);
+
+  // the API says the token is no longer valid
+  useEffect(() => {
+    const onLogout = () => {
+      setUser(null);
+      setDeployments(null);
+    };
+    window.addEventListener('pz-logout', onLogout);
+    return () => window.removeEventListener('pz-logout', onLogout);
+  }, []);
+
+  // only poll the API while logged in
+  useEffect(() => {
+    if (!user) return undefined;
     load();
     const timer = setInterval(load, 2000);
     return () => clearInterval(timer);
-  }, [load]);
+  }, [load, user]);
+
+  function doLogout() {
+    logout();
+    lastStatus.current = null;
+    setUser(null);
+    setDeployments(null);
+    setLogsId(null);
+  }
 
   async function act(id, action, successMessage) {
     setBusyId(id);
@@ -108,6 +140,9 @@ export default function App() {
 
   const logsDeployment = deployments ? deployments.find((d) => d.id === logsId) : null;
 
+  if (checking) return null;
+  if (!user) return <AuthScreen onAuthed={setUser} />;
+
   return (
     <div className="app">
       <motion.header
@@ -125,6 +160,10 @@ export default function App() {
         <div className="conn">
           <span className={`dot ${online ? 'live' : 'off'}`} />
           {online ? 'API connected' : 'API offline'}
+          <span className="who">{user.email}</span>
+          <button className="logout" onClick={doLogout}>
+            <LogOut size={13} /> Log out
+          </button>
         </div>
       </motion.header>
 
