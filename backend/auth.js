@@ -63,6 +63,10 @@ authRouter.post('/auth/signup', async (req, res) => {
     const email = String(req.body.email || '').trim().toLowerCase();
     const password = String(req.body.password || '');
     if (!EMAIL_RE.test(email)) return res.status(400).json({ error: 'Enter a valid email' });
+    const invite = String(req.body.inviteCode || '').trim();
+    if (process.env.INVITE_CODE && invite !== process.env.INVITE_CODE) {
+        return res.status(403).json({ error: 'Invalid invite code' });
+    }
     if (password.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
     try {
         const { rows } = await pool.query(

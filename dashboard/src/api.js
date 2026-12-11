@@ -48,8 +48,8 @@ export async function login(email, password) {
     return data.user;
 }
 
-export async function signup(email, password) {
-    const data = await request('/auth/signup', json({ email, password }));
+export async function signup(email, password, inviteCode) {
+    const data = await request('/auth/signup', json({ email, password, inviteCode }));
     saveToken(data.token);
     return data.user;
 }

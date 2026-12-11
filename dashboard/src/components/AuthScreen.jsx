@@ -7,6 +7,7 @@ export default function AuthScreen({ onAuthed }) {
     const [mode, setMode] = useState('login'); // login | signup
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
+    const [invite, setInvite] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
 
@@ -16,7 +17,7 @@ export default function AuthScreen({ onAuthed }) {
         setBusy(true);
         setError('');
         try {
-            const user = mode === 'login' ? await login(email, password) : await signup(email, password);
+            const user = mode === 'login' ? await login(email, password) : await signup(email, password, invite);
             onAuthed(user);
         } catch (err) {
             setError(err.message || 'Something went wrong');
@@ -66,6 +67,20 @@ export default function AuthScreen({ onAuthed }) {
                         minLength={8}
                     />
                 </label>
+
+                {mode === 'signup' && (
+                    <label className="dc-field">
+                        <span>Invite code</span>
+                        <input
+                            type="text"
+                            autoComplete="off"
+                            placeholder="Ask the owner for a code"
+                            value={invite}
+                            onChange={(e) => setInvite(e.target.value)}
+                            required
+                        />
+                    </label>
+                )}
 
                 <AnimatePresence>
                     {error && (
