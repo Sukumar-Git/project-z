@@ -13,7 +13,7 @@ const app = express();
 
 // keep raw bytes: the webhook signature is calculated on them
 app.use(express.json({ verify: (req, res, buf) => { req.rawBody = buf; } }));
-app.use(cors({ origin: 'http://localhost:5173' }));
+app.use(cors({ origin: process.env.DASHBOARD_ORIGIN || 'http://localhost:5173' }));
 app.use(authRouter);
 
 const REPO_RE = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+(\.git)?$/;

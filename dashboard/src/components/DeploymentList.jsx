@@ -3,6 +3,14 @@ import { ScrollText, Square, RotateCcw, ExternalLink } from 'lucide-react';
 import Pipeline, { stageFromLogs } from './Pipeline.jsx';
 import SecurityPanel from './SecurityPanel.jsx';
 
+// Address of a running app. With VITE_APP_DOMAIN set (for example yourdomain.com) apps open at
+// https://<name>.yourdomain.com. Without it, they open through the local proxy on :8080.
+function appUrl(d) {
+    if (!d.slug) return d.url;
+    const domain = import.meta.env.VITE_APP_DOMAIN;
+    return domain ? `https://${d.slug}.${domain}` : `http://${d.slug}.localhost:8080`;
+}
+
 export default function DeploymentList({ deployments, liveLogs = {}, busyId, onLogs, onStop, onRollback }) {
     return (
         <div className="list">
@@ -36,7 +44,7 @@ export default function DeploymentList({ deployments, liveLogs = {}, busyId, onL
 
                             <div className="card-actions">
                                 {d.url && d.status === 'running' && (
-                                    <a className="btn primary" href={d.slug ? `http://${d.slug}.localhost:8080` : d.url} target="_blank" rel="noreferrer">
+                                    <a className="btn primary" href={appUrl(d)} target="_blank" rel="noreferrer">
                                         <ExternalLink size={14} /> Open
                                     </a>
                                 )}

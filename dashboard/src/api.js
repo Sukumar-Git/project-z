@@ -1,4 +1,5 @@
-const API = 'http://localhost:4000';
+// In production set VITE_API_URL (for example https://api.yourdomain.com) before `npm run build`
+const API = import.meta.env.VITE_API_URL || 'http://localhost:4000';
 const KEY = 'pz_token';
 
 function readToken() {
