@@ -67,6 +67,7 @@ async function startContainer(job, name, image, port) {
     await run('docker', [
         'run', '-d', '--rm',
         '--name', name,
+        '--network', 'pz-apps',
         '-p', `${port}:3000`,
         '--user', '1000:1000',
         '--memory=256m', '--memory-swap=256m',
