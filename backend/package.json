@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node --test scanner.test.js"
+    "test": "node --test scanner.test.js fixes.test.js"
   },
   "keywords": [],
   "author": "",

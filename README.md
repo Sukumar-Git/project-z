@@ -4,7 +4,7 @@ A self-hosted deployment platform. Paste a GitHub repo and Project Z scans it fo
 
 ## Features
 - One-click deploy from a GitHub URL, with monorepo folder support
-- **Fixed project URLs** like `project-z-hello-app.localhost:8080`, served by a built-in reverse proxy. The URL stays the same when a redeploy changes the container port
+- **Fixed project URLs** like `project-z-hello-app-1a2b3c4d.localhost:8080`, served by a built-in reverse proxy. The ending is unique to each user and app. The URL stays the same when a redeploy changes the container port
 - **GitHub webhook auto-deploy**: a push to the default branch redeploys the app. Requests are verified with an HMAC-SHA256 signature, and forged requests are rejected
 - Zero leftover containers: a successful redeploy stops the previous version, which stays available for rollback
 - Job queue (BullMQ + Redis) with 2 parallel workers

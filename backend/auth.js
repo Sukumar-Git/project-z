@@ -47,7 +47,7 @@ function requireAuth(req, res, next) {
     }
 }
 
-// simple brute-force guard: 10 tries per 15 minutes per IP + email
+// simple brute-force guard: 10 tries per 15 minutes per key (login: IP + email, signup: IP)
 const attempts = new Map();
 function tooManyTries(key) {
     const now = Date.now();
@@ -60,6 +60,9 @@ function tooManyTries(key) {
 const authRouter = express.Router();
 
 authRouter.post('/auth/signup', async (req, res) => {
+    // counted per IP before the invite code is checked, so the code can't be guessed by brute force
+    if (tooManyTries(`signup|${req.ip}`)) return res.status(429).json({ error: 'Too many attempts, try later' });
+
     const email = String(req.body.email || '').trim().toLowerCase();
     const password = String(req.body.password || '');
     if (!EMAIL_RE.test(email)) return res.status(400).json({ error: 'Enter a valid email' });

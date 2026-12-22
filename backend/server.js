@@ -10,6 +10,8 @@ const { authRouter, initAuth, requireAuth } = require('./auth');
 
 const run = promisify(execFile);
 const app = express();
+// behind a reverse proxy on this machine, use the visitor's real IP (needed for the try limits)
+app.set('trust proxy', 'loopback');
 
 // keep raw bytes: the webhook signature is calculated on them
 app.use(express.json({ verify: (req, res, buf) => { req.rawBody = buf; } }));
@@ -111,9 +113,9 @@ app.post('/deployments/:id/rollback', requireAuth, async (req, res) => {
     const d = await ownDeployment(req.params.id, req.user.id);
     if (!d || !d.image) return res.status(404).json({ error: 'No saved image to roll back to' });
     const ins = await pool.query(
-        `INSERT INTO deployments (repo_url, dockerfile_dir, status, image, rollback_of, slug, user_id)
-     VALUES ($1, $2, 'queued', $3, $4, $5, $6) RETURNING id`,
-        [d.repo_url, d.dockerfile_dir, d.image, d.id, d.slug, req.user.id]
+        `INSERT INTO deployments (repo_url, dockerfile_dir, status, image, rollback_of, user_id)
+     VALUES ($1, $2, 'queued', $3, $4, $5) RETURNING id`,
+        [d.repo_url, d.dockerfile_dir, d.image, d.id, req.user.id]
     );
     const job = await deployQueue.add('rollback', { deploymentId: ins.rows[0].id, image: d.image });
     await pool.query('UPDATE deployments SET job_id = $1 WHERE id = $2', [String(job.id), ins.rows[0].id]);

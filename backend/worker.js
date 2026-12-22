@@ -8,6 +8,8 @@ const fs = require('fs');
 const { connection } = require('./queue');
 const { pool } = require('./db');
 const { scanDirectory } = require('./scanner');
+const { makeSlug } = require('./slug');
+const { containerArgs } = require('./container');
 
 const run = promisify(execFile);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -18,7 +20,7 @@ function isFree(port) {
         const srv = net.createServer();
         srv.once('error', () => resolve(false));
         srv.once('listening', () => srv.close(() => resolve(true)));
-        srv.listen(port);
+        srv.listen(port, '127.0.0.1'); // same address the containers use
     });
 }
 
@@ -31,13 +33,6 @@ async function getFreePort() {
         }
     }
     throw new Error('No free port available');
-}
-
-// the fixed name used in the URL, like project-z-hello-app
-function makeSlug(repoUrl, dockerfileDir) {
-    const repo = repoUrl.replace(/\.git$/, '').split('/').pop();
-    const parts = [repo, ...String(dockerfileDir || '').split('/')].filter((p) => p && p !== '.');
-    return parts.join('-').toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 50);
 }
 
 // run a command, send each output line to the job logs, kill it on timeout
@@ -64,21 +59,7 @@ function runLogged(job, cmd, args, timeoutMs) {
 
 async function startContainer(job, name, image, port) {
     await job.log('Starting container...');
-    await run('docker', [
-        'run', '-d', '--rm',
-        '--name', name,
-        '--network', 'pz-apps',
-        '-p', `${port}:3000`,
-        '--user', '1000:1000',
-        '--memory=256m', '--memory-swap=256m',
-        '--cpus=0.5',
-        '--pids-limit=100',
-        '--read-only', '--tmpfs', '/tmp',
-        '--cap-drop=ALL',
-        '--security-opt', 'no-new-privileges',
-        '--pull=never',
-        image,
-    ]);
+    await run('docker', containerArgs(name, image, port));
 
     await sleep(3000); // health check: is it still alive after 3s?
     let alive = false;
@@ -90,15 +71,27 @@ async function startContainer(job, name, image, port) {
     await job.log(`App is running on http://localhost:${port}`);
 }
 
-// the new version is live: stop older running versions with the same name
+// the slug always comes from the deployment's owner, never from another user's app
+async function slugFor(deploymentId) {
+    const { rows } = await pool.query(
+        'SELECT user_id, repo_url, dockerfile_dir FROM deployments WHERE id = $1',
+        [deploymentId]
+    );
+    if (!rows[0]) throw new Error('Deployment not found');
+    return makeSlug(rows[0].user_id, rows[0].repo_url, rows[0].dockerfile_dir);
+}
+
+// the new version is live: stop older running versions of the same user's same app
 async function stopOlderVersions(job, slug, deploymentId) {
-    if (!slug) return;
     try {
-        const old = await pool.query(
-            `SELECT id, container_name FROM deployments WHERE slug = $1 AND status = 'running' AND id < $2`,
-            [slug, deploymentId]
+        const { rows } = await pool.query(
+            `SELECT id, container_name, user_id, repo_url, dockerfile_dir FROM deployments
+     WHERE user_id = (SELECT user_id FROM deployments WHERE id = $1) AND status = 'running' AND id < $1`,
+            [deploymentId]
         );
-        for (const o of old.rows) {
+        // compare the app itself, so versions saved with an old-style URL are stopped too
+        const old = rows.filter((r) => makeSlug(r.user_id, r.repo_url, r.dockerfile_dir) === slug);
+        for (const o of old) {
             try { await run('docker', ['stop', o.container_name]); } catch { /* already gone */ }
             await pool.query(`UPDATE deployments SET status = 'stopped' WHERE id = $1`, [o.id]);
             await job.log(`Stopped previous version #${o.id}`);
@@ -114,7 +107,6 @@ async function handleDeploy(job) {
     const dir = path.join(workRoot, `job-${job.id}`);
     const image = `pz-dep-${deploymentId}`;
     const name = `pz-${deploymentId}-${Date.now()}`;
-    const slug = makeSlug(repoUrl, dockerfileDir);
     let port;
 
     try {
@@ -140,6 +132,7 @@ async function handleDeploy(job) {
         await job.log('Building image...');
         await runLogged(job, 'docker', ['build', '--progress=plain', '-t', image, context], 180_000);
 
+        const slug = await slugFor(deploymentId);
         port = await getFreePort();
         await startContainer(job, name, image, port);
 
@@ -170,11 +163,10 @@ async function handleRollback(job) {
         await startContainer(job, name, image, port);
         await job.log('Rollback complete');
 
-        const row = await pool.query('SELECT slug FROM deployments WHERE id = $1', [deploymentId]);
-        const slug = row.rows[0] ? row.rows[0].slug : null;
+        const slug = await slugFor(deploymentId);
         await pool.query(
-            `UPDATE deployments SET status = 'running', container_name = $1, url = $2 WHERE id = $3`,
-            [name, `http://localhost:${port}`, deploymentId]
+            `UPDATE deployments SET status = 'running', container_name = $1, url = $2, slug = $3 WHERE id = $4`,
+            [name, `http://localhost:${port}`, slug, deploymentId]
         );
         await stopOlderVersions(job, slug, deploymentId);
 
